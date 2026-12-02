@@ -1,4 +1,5 @@
-﻿using JetBrains.Annotations;
+﻿using System.Reflection;
+using JetBrains.Annotations;
 using UnityEngine;
 
 namespace Oxide.Ext.IlovepatatosExt;
@@ -6,6 +7,8 @@ namespace Oxide.Ext.IlovepatatosExt;
 [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
 public static class PlayerInventoryEx
 {
+    private static readonly Func<PlayerInventory, List<Item>, int, int, int> s_take = CreateTake();
+
     extension(PlayerInventory inventory)
     {
         [MustUseReturnValue]
@@ -63,7 +66,7 @@ public static class PlayerInventoryEx
         public int Take(int itemId, int amount)
         {
             var items = PoolUtility.Get<List<Item>>();
-            int count = inventory.Take(items, itemId, amount);
+            int count = s_take(inventory, items, itemId, amount);
 
             foreach (Item item in items)
                 item.Remove();
@@ -124,5 +127,24 @@ public static class PlayerInventoryEx
             bool hasSpace = amountStacks <= amountSlotsTotal - amountSlotsTaken;
             return hasSpace;
         }
+    }
+
+    // PlayerInventory.Take has an extra bool includeBackpack parameter on newer game builds. It is bound at runtime so one build
+    // works on both, and the backpack is included as vanilla does by default.
+    private static Func<PlayerInventory, List<Item>, int, int, int> CreateTake()
+    {
+        MethodInfo method = typeof(PlayerInventory).GetMethod(nameof(PlayerInventory.Take), new[] { typeof(List<Item>), typeof(int), typeof(int), typeof(bool) });
+        if (method != null)
+        {
+            var take = (Func<PlayerInventory, List<Item>, int, int, bool, int>)Delegate.CreateDelegate(
+                typeof(Func<PlayerInventory, List<Item>, int, int, bool, int>), method);
+            return (inventory, collect, itemId, amount) => take(inventory, collect, itemId, amount, true);
+        }
+
+        method = typeof(PlayerInventory).GetMethod(nameof(PlayerInventory.Take), new[] { typeof(List<Item>), typeof(int), typeof(int) });
+        if (method == null)
+            return (_, _, _, _) => throw new MissingMethodException(nameof(PlayerInventory), nameof(PlayerInventory.Take));
+
+        return (Func<PlayerInventory, List<Item>, int, int, int>)Delegate.CreateDelegate(typeof(Func<PlayerInventory, List<Item>, int, int, int>), method);
     }
 }
